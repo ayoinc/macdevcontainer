@@ -13,6 +13,25 @@ RUN sed -i -E 's#http://(archive|security|ports)\.ubuntu\.com#https://\1.ubuntu.
         /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null; \
     grep -rh '^URIs' /etc/apt/sources.list.d/ | sort -u
 
+# Corporate TLS inspection: trust the organisation's root certificates. Put PEM files (*.crt or
+# *.pem, bundles allowed) in .devcontainer/certs/; each certificate is added to the system store
+# before anything is downloaded. With no files, nothing changes.
+COPY certs/ /tmp/certs/
+RUN shopt -s nullglob; n=0; \
+    for f in /tmp/certs/*.crt /tmp/certs/*.pem; do \
+        awk -v base="/usr/local/share/ca-certificates/corp-$(basename "${f%.*}")" \
+            '/BEGIN CERT/{i++; out=base "-" i ".crt"} out{print > out} /END CERT/{close(out); out=""}' "$f"; \
+        n=$((n+1)); \
+    done; \
+    rm -rf /tmp/certs; update-ca-certificates >/dev/null; \
+    echo "corporate certificate files: $n"
+# Every tool (Node/npm/bun, Python/pip/uv, curl, git, Go, mise) uses the system bundle.
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
+    REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    UV_NATIVE_TLS=1
+
 # OS packages: build toolchain, networking and debugging, rootless Podman/Buildah/Skopeo.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
