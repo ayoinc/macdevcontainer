@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Tailscale + Mullvad exit node with a fail-closed kill switch.
+# Two modes, chosen on every start by .devcontainer/.env:
 #
-#   vpn start    apply the kill switch, then reconnect if already logged in (postStartCommand)
-#   vpn up       log in (prints a URL) and route all traffic through the exit node
-#   vpn status   show Tailscale state and the public exit as seen by Mullvad
+#   TS_AUTH_KEY set    private mode: kill switch on, Tailscale login, and a Mullvad exit node is
+#                      mandatory. With no Mullvad node, the container stays offline (fail closed).
+#   TS_AUTH_KEY empty  normal mode: no VPN, no kill switch, ordinary networking.
+#
+#   vpn start          apply the mode above (postStartCommand)
+#   vpn up [node]      private mode now, optionally pinning a Mullvad node
+#   vpn status         show the mode, Tailscale state and the public exit as seen by Mullvad
 #
 # Kill switch: nothing may leave through the container's uplink unless tailscaled sent it
 # (tailscaled marks its own packets with 0x80000). Everything else, including the inner
@@ -11,17 +15,17 @@
 set -euo pipefail
 
 EXIT_NODE="${2:-${TS_EXIT_NODE:-}}"
+
+# Mullvad nodes in a tailnet are named <country>-<city>-wg-<n>.mullvad.ts.net.
+is_mullvad() { [[ "${1%.}" == *.mullvad.ts.net ]]; }
 TS_MARK=0x80000/0xff0000
 
 uplink() { ip -o route show default | awk '{print $5; exit}'; }
 
-host_ip() { getent ahostsv4 host.docker.internal | awk '{print $1; exit}'; }
-
 kill_switch() {
-    local dev host
+    local dev
     dev=$(uplink)
     [[ -n "$dev" ]] || { echo "vpn: no default route, nothing to guard"; return 0; }
-    host=$(host_ip || true)
     for ipt in iptables ip6tables; do
         sudo "$ipt" -N VPN_GUARD 2>/dev/null || sudo "$ipt" -F VPN_GUARD
         # No plaintext DNS or DoT on the uplink, even from tailscaled: lookups go through the tunnel.
@@ -29,10 +33,6 @@ kill_switch() {
             sudo "$ipt" -A VPN_GUARD -o "$dev" -p "$proto" -m multiport --dports 53,853 -j REJECT
         done
         sudo "$ipt" -A VPN_GUARD -o "$dev" -m mark --mark "$TS_MARK" -j RETURN
-        if [[ "$ipt" == iptables && -n "$host" ]]; then
-            # The Docker host itself (Ollama on the Mac); this never reaches the LAN.
-            sudo "$ipt" -A VPN_GUARD -o "$dev" -d "$host" -j RETURN
-        fi
         sudo "$ipt" -A VPN_GUARD -o "$dev" -j REJECT
         sudo "$ipt" -C OUTPUT -j VPN_GUARD 2>/dev/null || sudo "$ipt" -I OUTPUT 1 -j VPN_GUARD
         # Inner Docker containers: Docker evaluates DOCKER-USER before its own accept rules.
@@ -45,14 +45,21 @@ kill_switch() {
 
 logged_in() { tailscale status --json 2>/dev/null | jq -e '.BackendState == "Running" or .BackendState == "Stopped"' >/dev/null; }
 
-# Pick the exit node: the one asked for, else the one already saved, else Tailscale's suggestion
-# (with the Mullvad add-on that is the nearest Mullvad server).
+# Pick a Mullvad exit node: the one asked for, else the one already in use, else Tailscale's
+# suggestion, else the first Mullvad node offered. Anything that is not Mullvad is refused.
 pick_exit_node() {
-    [[ -n "$EXIT_NODE" ]] && { echo "$EXIT_NODE"; return; }
-    local saved
-    saved=$(tailscale status --json | jq -r '.ExitNodeStatus.TailscaleIPs[0] // empty' | cut -d/ -f1)
-    [[ -n "$saved" ]] && { echo "$saved"; return; }
-    tailscale exit-node suggest 2>/dev/null | sed -n 's/^Suggested exit node: *\([^ ]*\).*/\1/p' | sed 's/\.$//'
+    if [[ -n "$EXIT_NODE" ]]; then
+        echo "$EXIT_NODE"
+        return
+    fi
+    local json node
+    json=$(tailscale status --json)
+    node=$(jq -r '.Peer[] | select(.ExitNode) | .DNSName' <<<"$json" | head -n1)
+    is_mullvad "$node" && { echo "${node%.}"; return; }
+    node=$(tailscale exit-node suggest 2>/dev/null | sed -n 's/^Suggested exit node: *\([^ ]*\).*/\1/p')
+    is_mullvad "$node" && { echo "${node%.}"; return; }
+    jq -r '.Peer[] | select(.ExitNodeOption) | .DNSName | rtrimstr(".")' <<<"$json" \
+        | grep -m1 '\.mullvad\.ts\.net$' || true
 }
 
 # Log in (with TS_AUTH_KEY from .env when present), pin an exit node, block all inbound
@@ -67,23 +74,32 @@ connect() {
     fi
     # The Tailscale feature may already have logged in at boot with its own flags: lock down now.
     sudo tailscale set --shields-up --accept-dns=true --accept-routes=false
+    if [[ -n "$EXIT_NODE" ]] && ! is_mullvad "$EXIT_NODE"; then
+        echo "vpn: TS_EXIT_NODE=$EXIT_NODE is not a Mullvad node (*.mullvad.ts.net); refusing it, staying offline." >&2
+        return 1
+    fi
     local node=""
     for _ in $(seq 1 15); do
         node=$(pick_exit_node) && [[ -n "$node" ]] && break
         sleep 2
     done
     if [[ -z "$node" ]]; then
-        echo "vpn: logged in, but the tailnet offers no exit node, so the internet stays blocked." >&2
-        echo "     Enable the Mullvad add-on in the Tailscale admin console, or: vpn up <node>" >&2
+        echo "vpn: Tailscale key found, but the tailnet offers no Mullvad exit node: staying offline." >&2
+        echo "     Enable the Mullvad add-on in the Tailscale admin console, or empty TS_AUTH_KEY" >&2
+        echo "     in .devcontainer/.env and rebuild to run without the VPN." >&2
         return 1
     fi
     sudo tailscale set --shields-up --accept-dns=true \
         --exit-node="$node" --exit-node-allow-lan-access=false
-    echo "vpn: all traffic now exits through $node"
+    echo "vpn: all traffic now exits through Mullvad node $node"
 }
 
 case "${1:-status}" in
     start)
+        if [[ -z "${TS_AUTH_KEY:-}" ]]; then
+            echo "vpn: no TS_AUTH_KEY in .devcontainer/.env: normal mode (no VPN, no kill switch)"
+            exit 0
+        fi
         kill_switch
         connect || true
         ;;
@@ -92,9 +108,14 @@ case "${1:-status}" in
         connect
         ;;
     status)
-        tailscale status || true
+        if [[ -z "${TS_AUTH_KEY:-}" ]] && ! sudo iptables -S VPN_GUARD >/dev/null 2>&1; then
+            echo "vpn: normal mode (no VPN, no kill switch)"
+        else
+            echo "vpn: private mode (Mullvad required, kill switch on)"
+            tailscale status || true
+        fi
         curl -fsS --max-time 10 https://am.i.mullvad.net/json | jq '{ip, country, mullvad_exit_ip}' \
-            || echo "vpn: no internet (expected while the tunnel is down)"
+            || echo "vpn: no internet (expected in private mode while no Mullvad node is connected)"
         ;;
     *)
         echo "usage: vpn start|up|status" >&2

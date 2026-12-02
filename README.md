@@ -36,24 +36,46 @@ A named Docker volume, `platform-devcontainer-state`, is mounted at `~/.state`. 
 
 The inner Docker engine keeps its images in a second volume, so pulled images and kind or k3d clusters' images survive rebuilds too.
 
-## Local models
+## AI models
 
-Run Ollama on the Mac itself so it can use the GPU. Inside the container `OLLAMA_HOST` points at `http://host.docker.internal:11434`, so tools such as Aider and llm reach it without extra setup.
+The agents use hosted frontier models, configured in `.devcontainer/.env` (git-ignored; copy it from `.env.example`). Put in the keys for the providers you use; every agent in the container picks them up on the next rebuild:
+
+| Variable | Used by |
+|---|---|
+| `ANTHROPIC_API_KEY` | omp, Aider, opencode |
+| `OPENAI_API_KEY` | omp, Codex, Aider, opencode, llm |
+| `GEMINI_API_KEY` | omp, Gemini CLI, Aider, opencode |
+| `OPENROUTER_API_KEY` | omp, Aider, opencode (one key, many providers' models) |
+
+Any other variable you add to `.env` (for example a provider's base URL) is passed into the container the same way.
+
+Default models, also in `.env`: `AIDER_MODEL` (Aider), `GEMINI_MODEL` (Gemini CLI), and `LLM_MODEL` (set as the `llm` default on container create). omp and Codex keep their model choice in their own settings (`/model` in omp, `~/.codex/config.toml`), which live in the persistent `~/.state` volume. Subscription logins (`codex login`, `gemini` Google sign-in, `copilot` GitHub sign-in, `omp` `/login`) work too and survive rebuilds.
+
+## Installing your own packages
+
+`npm install -g` and `bun add -g` work as the normal user, with no `sudo`. Global packages go to `~/.state/npm-global` and `~/.state/bun`, both on `PATH` and kept in the persistent volume, so they survive rebuilds. Project installs (`npm install`, `bun install`, `pnpm install`) work as usual in the workspace. In private mode the package registries are reached through the Mullvad tunnel like everything else.
 
 ## Privacy: VPN, kill switch, no inbound access
 
-- **No inbound access.** The container publishes and forwards no ports, and Tailscale runs with shields up, so nothing on the network or the tailnet can connect in. Containers started by the inner Docker engine are only reachable from inside this container.
-- **All traffic through Mullvad.** Tailscale is installed in the container and routes everything, DNS included, through a Mullvad exit node. Someone watching the local network sees one encrypted WireGuard tunnel, not which sites you use. Mullvad exit nodes need the Mullvad add-on on your Tailscale account.
-- **Kill switch.** Every time the container starts, `vpn start` blocks all outbound traffic that is not inside the tunnel, including traffic from inner Docker containers. Only Tailscale's own connection and the Docker host (for Ollama) are exempt. If the tunnel drops, the internet stops; nothing leaks.
-- **Telemetry off.** Usage reporting is switched off for the tools that support an opt-out (HashiCorp, Azure, gcloud, Hugging Face, Aider, AWS CDK, Gemini CLI, Go, and anything honouring `DO_NOT_TRACK`). Also set `telemetry.telemetryLevel` to `off` in VS Code on the host; that setting cannot be applied from inside the container.
+The dev container is the `dev` service of the Compose stack in `.devcontainer/compose.yaml`; add other services there and they start with it. The network mode is chosen on every container start by `.devcontainer/.env` (git-ignored, optional; copy it from `.env.example`). No `.env` means normal mode:
 
-Setup (once per machine):
+| `TS_AUTH_KEY` | Mode | Behaviour |
+|---|---|---|
+| empty (default) | Normal | Ordinary networking. No VPN, no kill switch. |
+| set | Private | Kill switch on, Tailscale logs in with the key, and a **Mullvad** exit node is mandatory. With no Mullvad node, the container stays offline rather than leak. |
 
-1. Copy `.devcontainer/.env.example` to `.devcontainer/.env` and put a Tailscale auth key in `TS_AUTH_KEY` (an ephemeral, reusable key is best). Optionally pin `TS_EXIT_NODE`; otherwise Tailscale's suggested exit node is used, which with the Mullvad add-on is the nearest Mullvad server. `.env` is git-ignored and must exist, or the container will not start.
-2. Open the container. On every start `vpn start` turns the kill switch on first, logs in with the key, and selects the exit node, so the tunnel is up from the start with no manual step.
-3. Run `vpn status`; `mullvad_exit_ip: true` confirms traffic leaves through Mullvad.
+Change the key, then run **Dev Containers: Rebuild Container** to switch modes.
 
-If the tailnet offers no exit node, the container stays offline (kill switch closed) and `vpn start` says so. `vpn up <node>` switches to a specific node at any time.
+- **No inbound access (both modes).** The container publishes and forwards no ports. In private mode Tailscale also runs with shields up, so nothing on the tailnet can connect in.
+- **All traffic through Mullvad (private mode).** Everything, DNS included, goes through a Mullvad exit node; non-Mullvad exit nodes are refused. Someone watching the local network sees one encrypted WireGuard tunnel, not which sites you use. Mullvad nodes need the Mullvad add-on on your Tailscale account.
+- **Kill switch (private mode).** `vpn start` blocks all outbound traffic that is not inside the tunnel, including traffic from inner Docker containers. Only Tailscale's own connection is exempt. If the tunnel drops, the internet stops.
+- **Telemetry off (both modes).** Usage reporting is switched off for the tools that support an opt-out (HashiCorp, Azure, gcloud, Hugging Face, Aider, AWS CDK, Gemini CLI, Go, and anything honouring `DO_NOT_TRACK`). Also set `telemetry.telemetryLevel` to `off` in VS Code on the host; that setting cannot be applied from inside the container.
+
+Private mode setup:
+
+1. Put a Tailscale auth key (ephemeral, reusable) in `TS_AUTH_KEY` in `.devcontainer/.env`. Optionally pin a node in `TS_EXIT_NODE`, for example `gb-lon-wg-001.mullvad.ts.net`; otherwise the node in use, Tailscale's suggestion, or the first Mullvad node offered is used.
+2. Enable the Mullvad add-on in the Tailscale admin console.
+3. Rebuild the container, then run `vpn status`; `mullvad_exit_ip: true` confirms traffic leaves through Mullvad. `vpn up <node>` switches Mullvad node at any time.
 
 This setting hides your traffic from the local network. It does not make the work invisible to the organisation: check that tunnelling traffic is allowed under the project's security policy before using it on a DWP network or device.
 

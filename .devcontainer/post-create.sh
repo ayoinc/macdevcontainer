@@ -8,7 +8,10 @@ strict=0
 [[ "${1:-}" == "--strict" ]] && strict=1
 
 # Targets of the ~/.<tool> symlinks created in the Dockerfile.
-mkdir -p "$HOME"/.state/{omp,codex,gemini,copilot,aws,azure,kube,gcloud,gh,glab-cli}
+mkdir -p "$HOME"/.state/{omp,codex,gemini,copilot,aws,azure,kube,gcloud,gh,glab-cli,npm-global/bin,bun/bin}
+
+# Default model for `llm`, from LLM_MODEL in .devcontainer/.env.
+[[ -n "${LLM_MODEL:-}" ]] && llm models default "$LLM_MODEL"
 
 # Gemini CLI: no usage statistics or telemetry (only written if you have no settings yet).
 [[ -f "$HOME/.gemini/settings.json" ]] \

@@ -1,11 +1,12 @@
 {
   // Platform engineering dev container. Open this folder in VS Code and run
   // "Dev Containers: Reopen in Container". Builds natively on arm64 (Apple Silicon) and amd64.
+  // The container is the "dev" service of the Compose stack in compose.yaml.
   "name": "Platform Engineering (DevOps + AI)",
-  "build": {
-    "dockerfile": "Dockerfile",
-    "context": "."
-  },
+  "dockerComposeFile": "compose.yaml",
+  "service": "dev",
+  "workspaceFolder": "/workspaces/platform",
+  "shutdownAction": "stopCompose",
   "features": {
     // Private Docker engine inside the container: docker, buildx and compose, kind and k3d clusters.
     "ghcr.io/devcontainers/features/docker-in-docker:2": {
@@ -17,35 +18,11 @@
     "ghcr.io/tailscale/codespace/tailscale:1": {}
   },
   "remoteUser": "vscode",
-  "runArgs": [
-    // Lets Linux hosts reach host services (for example Ollama) the same way Docker Desktop does.
-    "--add-host=host.docker.internal:host-gateway",
-    // TS_AUTH_KEY (git-ignored). The Tailscale feature logs in with it at container start.
-    "--env-file=${localWorkspaceFolder}/.devcontainer/.env"
-  ],
-  "mounts": [
-    // Logins and agent settings (omp, Codex, Gemini, Copilot, AWS, Azure, gcloud, gh, kube, shell history).
-    {
-      "source": "platform-devcontainer-state",
-      "target": "/home/vscode/.state",
-      "type": "volume"
-    },
-    // Inner Docker engine's images and volumes, kept across rebuilds.
-    {
-      "source": "platform-devcontainer-docker-${devcontainerId}",
-      "target": "/var/lib/docker",
-      "type": "volume"
-    }
-  ],
-  "containerEnv": {
-    // Run Ollama natively on the Mac (Metal GPU); tools in the container reach it here.
-    "OLLAMA_HOST": "http://host.docker.internal:11434"
-  },
   // Nothing is forwarded or published; the container accepts no connections from the network.
   "forwardPorts": [],
   "otherPortsAttributes": { "onAutoForward": "ignore" },
   "postCreateCommand": "bash .devcontainer/post-create.sh",
-  // Fail-closed: blocks all internet traffic that does not go through the Tailscale exit node.
+  // TS_AUTH_KEY set: kill switch + Mullvad exit node required. Empty: normal networking.
   "postStartCommand": "vpn start",
   "hostRequirements": {
     "cpus": 4,

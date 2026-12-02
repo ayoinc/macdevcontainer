@@ -117,3 +117,9 @@ RUN go telemetry off
 
 # VPN helper (Tailscale + Mullvad exit node + kill switch); see README.
 COPY --chmod=755 vpn.sh /usr/local/bin/vpn
+
+# Your own global packages: `npm install -g` and `bun add -g` work without sudo and land in the
+# persistent ~/.state volume, so they survive rebuilds. Set after the image's own npm installs.
+ENV NPM_CONFIG_PREFIX=/home/vscode/.state/npm-global \
+    BUN_INSTALL=/home/vscode/.state/bun
+ENV PATH=/home/vscode/.local/share/mise/shims:/home/vscode/.state/npm-global/bin:/home/vscode/.state/bun/bin:/home/vscode/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

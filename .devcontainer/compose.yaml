@@ -1,0 +1,28 @@
+# The dev container's Compose stack; VS Code ("Reopen in Container") brings it up from devcontainer.json.
+# Add more services (databases, local registries, ...) here and they start with the container.
+name: platform-devcontainer
+
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: platform-devcontainer:local
+    command: sleep infinity
+    # TS_AUTH_KEY / TS_EXIT_NODE pick the network mode (see vpn.sh). Missing .env = normal mode.
+    env_file:
+      - path: .env
+        required: false
+    # Provider API keys and default models live in .env too (see .env.example).
+    volumes:
+      - ..:/workspaces/platform:cached
+      # Logins and agent settings (omp, Codex, Gemini, Copilot, AWS, Azure, gcloud, gh, kube, history).
+      - state:/home/vscode/.state
+      # Inner Docker engine's images and volumes, kept across rebuilds.
+      - docker:/var/lib/docker
+    # No ports: nothing is published, the container accepts no connections from the network.
+
+volumes:
+  state:
+    name: platform-devcontainer-state
+  docker:
