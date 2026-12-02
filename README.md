@@ -6,7 +6,7 @@ It builds natively on Apple Silicon (linux/arm64) and on Intel or AMD machines (
 
 ## Start it
 
-1. Install a Docker engine: Docker Desktop, OrbStack, Colima or Rancher Desktop on a Mac; Docker Desktop or Docker Engine elsewhere. Give it at least 4 CPUs, 8 GB of memory and 32 GB of disk.
+1. Install a Docker engine: Docker Desktop, OrbStack, Colima or Rancher Desktop on a Mac; Docker Desktop or Docker Engine elsewhere. Give it at least 4 CPUs, 6 GB of memory (12 GB or more recommended if you run kind or k3d clusters) and 32 GB of disk. In Docker Desktop: Settings, Resources.
 2. Install VS Code and the Dev Containers extension (`ms-vscode-remote.remote-containers`).
 3. Open this folder in VS Code and run **Dev Containers: Reopen in Container**.
 
