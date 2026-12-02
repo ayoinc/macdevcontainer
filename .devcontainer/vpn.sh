@@ -85,8 +85,8 @@ connect() {
     done
     if [[ -z "$node" ]]; then
         echo "vpn: Tailscale key found, but the tailnet offers no Mullvad exit node: staying offline." >&2
-        echo "     Enable the Mullvad add-on in the Tailscale admin console, or empty TS_AUTH_KEY" >&2
-        echo "     in .devcontainer/.env and rebuild to run without the VPN." >&2
+        echo "     This node has no Mullvad access. Ephemeral nodes need a nodeAttrs \"mullvad\" rule in the" >&2
+        echo "     tailnet policy file (see README), or empty TS_AUTH_KEY in .env and rebuild to run without VPN." >&2
         return 1
     fi
     sudo tailscale set --shields-up --accept-dns=true \

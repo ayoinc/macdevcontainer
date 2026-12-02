@@ -74,7 +74,15 @@ Change the key, then run **Dev Containers: Rebuild Container** to switch modes.
 Private mode setup:
 
 1. Put a Tailscale auth key (ephemeral, reusable) in `TS_AUTH_KEY` in `.devcontainer/.env`. Optionally pin a node in `TS_EXIT_NODE`, for example `gb-lon-wg-001.mullvad.ts.net`; otherwise the node in use, Tailscale's suggestion, or the first Mullvad node offered is used.
-2. Enable the Mullvad add-on in the Tailscale admin console.
+2. Give the container's Tailscale nodes Mullvad access through the tailnet policy file. Ephemeral nodes get a new identity on every start, so ticking a device on the **Configure Mullvad VPN** page does not stick. Instead, on the [Access controls](https://console.tailscale.com/admin/acls) page, add a `nodeAttrs` rule that matches every node the auth key creates: a tag the key applies (`tag:devcontainer`, declared in `tagOwners`) or the key owner's login:
+
+   ```json
+   "nodeAttrs": [
+     { "target": ["tag:devcontainer"], "attr": ["mullvad"] }
+   ]
+   ```
+
+   Tailscale then allocates Mullvad licences to matching nodes as they join, first come first served, from the add-on's pool (five in the base plan).
 3. Rebuild the container, then run `vpn status`; `mullvad_exit_ip: true` confirms traffic leaves through Mullvad. `vpn up <node>` switches Mullvad node at any time.
 
 This setting hides your traffic from the local network. It does not make the work invisible to the organisation: check that tunnelling traffic is allowed under the project's security policy before using it on a DWP network or device.
