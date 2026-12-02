@@ -73,34 +73,29 @@ RUN --mount=type=secret,id=github_token,uid=1000 \
     && mise reshim
 
 # AI coding agents and JavaScript tooling (global npm packages on mise's Node).
-RUN npm install -g \
-        @openai/codex \
-        @google/gemini-cli \
-        @github/copilot \
-        opencode-ai \
-        pnpm \
-        typescript \
-        tsx \
-        aws-cdk \
-    && npm cache clean --force \
-    && mise reshim
+# One install per package: a package a corporate proxy forbids (403) is skipped with a warning
+# instead of failing the build; post-create.sh then lists it as missing.
+RUN failed=(); \
+    for p in @openai/codex @google/gemini-cli @github/copilot opencode-ai pnpm typescript tsx aws-cdk; do \
+        npm install -g "$p" >/tmp/npm.log 2>&1 || { failed+=("$p"); tail -n 3 /tmp/npm.log; }; \
+    done; \
+    npm cache clean --force >/dev/null 2>&1; mise reshim; \
+    if ((${#failed[@]})); then echo "WARNING: npm packages not installed: ${failed[*]}"; fi
 
 # omp (oh-my-pi) coding agent: official installer, SHA-256 checked, native arm64 or x86_64 binary
-# in ~/.local/bin.
-RUN curl -fsSL https://omp.sh/install | sh \
-    && omp --version
+# in ~/.local/bin. Skipped with a warning if the network blocks it.
+RUN (curl -fsSL https://omp.sh/install | sh && omp --version) || echo "WARNING: omp not installed"
 
-# Python CLIs as isolated uv tools: AI, cloud, config management, linting.
-RUN uv tool install --python 3.12 aider-chat \
-    && uv tool install llm \
-    && uv tool install "huggingface_hub[cli]" \
-    && uv tool install azure-cli \
-    && uv tool install --with ansible ansible-core \
-    && uv tool install --python 3.12 checkov \
-    && uv tool install pre-commit \
-    && uv tool install yamllint \
-    && uv tool install httpie \
-    && uv cache clean
+# Python CLIs as isolated uv tools: AI, cloud, config management, linting. Same skip-on-failure rule.
+RUN failed=(); \
+    tools=("--python 3.12 aider-chat" "llm" "huggingface_hub[cli]" "azure-cli" "--with ansible ansible-core" \
+           "--python 3.12 checkov" "pre-commit" "yamllint" "httpie"); \
+    for t in "${tools[@]}"; do \
+        read -ra args <<<"$t"; \
+        uv tool install "${args[@]}" >/tmp/uv.log 2>&1 || { failed+=("$t"); tail -n 3 /tmp/uv.log; }; \
+    done; \
+    uv cache clean; \
+    if ((${#failed[@]})); then echo "WARNING: Python tools not installed: ${failed[*]}"; fi
 
 # Shell setup plus a single state directory for logins and AI agent settings. A named volume is
 # mounted on ~/.state (see devcontainer.json), so these survive container rebuilds.
