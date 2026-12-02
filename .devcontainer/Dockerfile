@@ -8,6 +8,11 @@ ARG USERNAME=vscode
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
 
+# Ubuntu mirrors over HTTPS: some networks (corporate proxies, filters) block or 403 plain-HTTP apt.
+RUN sed -i -E 's#http://(archive|security|ports)\.ubuntu\.com#https://\1.ubuntu.com#g' \
+        /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null; \
+    grep -rh '^URIs' /etc/apt/sources.list.d/ | sort -u
+
 # OS packages: build toolchain, networking and debugging, rootless Podman/Buildah/Skopeo.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
