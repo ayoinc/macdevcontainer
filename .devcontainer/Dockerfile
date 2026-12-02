@@ -43,6 +43,18 @@ RUN apt-get update \
         podman buildah skopeo fuse-overlayfs uidmap slirp4netns \
     && rm -rf /var/lib/apt/lists/*
 
+# Tailscale (private mode, see vpn.sh), native arm64 or amd64. Optional: on networks that block
+# pkgs.tailscale.com the build continues without it and private mode stays offline.
+ARG TARGETARCH
+RUN mkdir -p /tmp/ts /var/lib/tailscale \
+    && { curl -fsSL "https://pkgs.tailscale.com/stable/tailscale_latest_${TARGETARCH}.tgz" \
+            | tar -xzf - --strip-components=1 -C /tmp/ts \
+         && install -m 755 /tmp/ts/tailscale /usr/local/bin/tailscale \
+         && install -m 755 /tmp/ts/tailscaled /usr/local/sbin/tailscaled \
+         && tailscale version | head -n1; } \
+    || echo "WARNING: Tailscale not installed (download blocked?); private mode unavailable"; \
+    rm -rf /tmp/ts
+
 # Google Cloud CLI from Google's apt repository (publishes amd64 and arm64).
 RUN curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg \
         | gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg \
@@ -86,9 +98,13 @@ RUN failed=(); \
 # in ~/.local/bin. Skipped with a warning if the network blocks it.
 RUN (curl -fsSL https://omp.sh/install | sh && omp --version) || echo "WARNING: omp not installed"
 
+# Kiro CLI (AWS): official installer, checksum-verified, native arm64 or x86_64, into ~/.local/bin.
+RUN (curl -fsSL https://cli.kiro.dev/install | bash -s -- --no-modify-path && kiro-cli --version) \
+    || echo "WARNING: Kiro CLI not installed"
+
 # Python CLIs as isolated uv tools: AI, cloud, config management, linting. Same skip-on-failure rule.
 RUN failed=(); \
-    tools=("--python 3.12 aider-chat" "llm" "huggingface_hub[cli]" "azure-cli" "--with ansible ansible-core" \
+    tools=("--python 3.12 aider-chat" "--with llm-ollama llm" "huggingface_hub[cli]" "azure-cli" "--with ansible ansible-core" \
            "--python 3.12 checkov" "pre-commit" "yamllint" "httpie"); \
     for t in "${tools[@]}"; do \
         read -ra args <<<"$t"; \
@@ -136,6 +152,7 @@ RUN go telemetry off
 
 # VPN helper (Tailscale + Mullvad exit node + kill switch); see README.
 COPY --chmod=755 vpn.sh /usr/local/bin/vpn
+COPY --chmod=755 ollama-sync.sh /usr/local/bin/ollama-sync
 
 # Your own global packages: `npm install -g` and `bun add -g` work without sudo and land in the
 # persistent ~/.state volume, so they survive rebuilds. Set after the image's own npm installs.

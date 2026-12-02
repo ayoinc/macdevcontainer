@@ -23,8 +23,9 @@ TS_MARK=0x80000/0xff0000
 uplink() { ip -o route show default | awk '{print $5; exit}'; }
 
 kill_switch() {
-    local dev
+    local dev host
     dev=$(uplink)
+    host=$(getent ahostsv4 host.docker.internal | awk '{print $1; exit}')
     [[ -n "$dev" ]] || { echo "vpn: no default route, nothing to guard"; return 0; }
     for ipt in iptables ip6tables; do
         sudo "$ipt" -N VPN_GUARD 2>/dev/null || sudo "$ipt" -F VPN_GUARD
@@ -33,6 +34,10 @@ kill_switch() {
             sudo "$ipt" -A VPN_GUARD -o "$dev" -p "$proto" -m multiport --dports 53,853 -j REJECT
         done
         sudo "$ipt" -A VPN_GUARD -o "$dev" -m mark --mark "$TS_MARK" -j RETURN
+        # Ollama on the Docker host (never the LAN): only its port, only on the host's address.
+        if [[ "$ipt" == iptables && -n "$host" ]]; then
+            sudo "$ipt" -A VPN_GUARD -o "$dev" -d "$host" -p tcp --dport 11434 -j RETURN
+        fi
         sudo "$ipt" -A VPN_GUARD -o "$dev" -j REJECT
         sudo "$ipt" -C OUTPUT -j VPN_GUARD 2>/dev/null || sudo "$ipt" -I OUTPUT 1 -j VPN_GUARD
         # Inner Docker containers: Docker evaluates DOCKER-USER before its own accept rules.
@@ -44,6 +49,21 @@ kill_switch() {
 }
 
 logged_in() { tailscale status --json 2>/dev/null | jq -e '.BackendState == "Running" or .BackendState == "Stopped"' >/dev/null; }
+
+# Start tailscaled if it is not running (state persists in the /var/lib/tailscale volume).
+ensure_tailscaled() {
+    tailscale status >/dev/null 2>&1 && return 0
+    [[ -c /dev/net/tun ]] || { sudo mkdir -p /dev/net && sudo mknod /dev/net/tun c 10 200; }
+    # shellcheck disable=SC2024  # the log is meant to be readable by the user
+    sudo env TS_DEBUG_FIREWALL_MODE=auto setsid /usr/local/sbin/tailscaled \
+        --state=/var/lib/tailscale/tailscaled.state >/tmp/tailscaled.log 2>&1 < /dev/null &
+    for _ in $(seq 1 50); do
+        [[ -S /var/run/tailscale/tailscaled.sock ]] && return 0
+        sleep 0.2
+    done
+    echo "vpn: tailscaled did not start; see /tmp/tailscaled.log" >&2
+    return 1
+}
 
 # Pick a Mullvad exit node: the one asked for, else the one already in use, else Tailscale's
 # suggestion, else the first Mullvad node offered. Anything that is not Mullvad is refused.
@@ -65,6 +85,7 @@ pick_exit_node() {
 # Log in (with TS_AUTH_KEY from .env when present), pin an exit node, block all inbound
 # tailnet connections. Called on every container start, so the tunnel is up from the start.
 connect() {
+    ensure_tailscaled || return 1
     if ! logged_in; then
         if [[ -n "${TS_AUTH_KEY:-}" ]]; then
             sudo tailscale up --auth-key="$TS_AUTH_KEY" --shields-up --accept-dns=true
@@ -91,14 +112,24 @@ connect() {
     fi
     sudo tailscale set --shields-up --accept-dns=true \
         --exit-node="$node" --exit-node-allow-lan-access=false
+    # The exit node routes everything into the tunnel, including the Docker host. Keep the host
+    # (Ollama) on the normal route; the kill switch still allows only its port 11434.
+    local hostip
+    hostip=$(getent ahostsv4 host.docker.internal | awk '{print $1; exit}')
+    if [[ -n "$hostip" ]] && ! ip rule show | grep -q "to $hostip lookup main"; then
+        sudo ip rule add to "$hostip/32" lookup main priority 2500
+    fi
     echo "vpn: all traffic now exits through Mullvad node $node"
 }
 
 if [[ "${1:-status}" == up ]] || [[ -n "${TS_AUTH_KEY:-}" ]]; then
     if ! command -v tailscale >/dev/null; then
-        echo "vpn: tailscale is not installed: this container was started without the dev container" >&2
-        echo "     features (for example by 'docker compose up'). Run 'docker compose down' in" >&2
-        echo "     .devcontainer, then 'Dev Containers: Rebuild Container' in VS Code." >&2
+        echo "vpn: Tailscale is not installed (its download was blocked when the image was built)." >&2
+        if [[ "${1:-status}" != status ]]; then
+            kill_switch
+            echo "vpn: TS_AUTH_KEY is set, so the container stays offline. Empty TS_AUTH_KEY in" >&2
+            echo "     .devcontainer/.env and rebuild for normal networking." >&2
+        fi
         exit 1
     fi
 fi

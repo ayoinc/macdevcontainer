@@ -19,7 +19,7 @@ When the container is created, `.devcontainer/post-create.sh` prints one line pe
 | Area | Tools |
 |---|---|
 | Runtimes | Node LTS, pnpm, TypeScript, tsx, Bun, Deno, Python 3.13, uv, Go |
-| AI agents | omp (oh-my-pi), OpenAI Codex CLI, Gemini CLI, GitHub Copilot CLI, opencode, Aider, llm, Hugging Face `hf` |
+| AI agents | omp (oh-my-pi), Kiro CLI, OpenAI Codex CLI, Gemini CLI, GitHub Copilot CLI, opencode, Aider, llm, Hugging Face `hf` |
 | Containers | Docker engine (docker-in-docker) with buildx and compose, Podman, Buildah, Skopeo, dive, lazydocker, hadolint, container-structure-test, crane, oras, regctl, Dagger |
 | Supply chain | Trivy, Grype, Syft, Cosign, Gitleaks |
 | Kubernetes | kubectl, Helm, helmfile, Kustomize, kind, k3d, k9s, kubectx, kubens, stern, Argo CD CLI, Flux, Skaffold, Tilt, kubeconform, kube-linter, Popeye, kubeseal, Kyverno CLI |
@@ -49,7 +49,17 @@ The agents use hosted frontier models, configured in `.devcontainer/.env` (git-i
 
 Any other variable you add to `.env` (for example a provider's base URL) is passed into the container the same way.
 
-Default models, also in `.env`: `AIDER_MODEL` (Aider), `GEMINI_MODEL` (Gemini CLI), and `LLM_MODEL` (set as the `llm` default on container create). omp and Codex keep their model choice in their own settings (`/model` in omp, `~/.codex/config.toml`), which live in the persistent `~/.state` volume. Subscription logins (`codex login`, `gemini` Google sign-in, `copilot` GitHub sign-in, `omp` `/login`) work too and survive rebuilds.
+Default models, also in `.env`: `AIDER_MODEL` (Aider), `GEMINI_MODEL` (Gemini CLI). omp and Codex keep their model choice in their own settings (`/model` in omp, `~/.codex/config.toml`), which live in the persistent `~/.state` volume. Subscription logins (`codex login`, `gemini` Google sign-in, `copilot` GitHub sign-in, `omp` `/login`) work too and survive rebuilds.
+
+### Local models (Ollama)
+
+Run [Ollama](https://ollama.com) on the Mac itself, so models use the Apple GPU, and pull the models you want, for example `ollama pull qwen3-coder`. Nothing leaves the machine, so this also works on networks that block hosted AI providers.
+
+- The container reaches it at `http://host.docker.internal:11434` (`OLLAMA_HOST`; override it in `.env` to use an Ollama server elsewhere).
+- omp and `llm` find Ollama's models through `OLLAMA_HOST` (omp's built-in `ollama` provider, `llm`'s Ollama plugin). On container create, `ollama-sync` checks Ollama is reachable and sets the default model for both to `OLLAMA_MODEL` from `.env`, or the first model Ollama lists; it leaves an omp default you chose yourself alone. Run `ollama-sync` again after pulling new models.
+- Aider: `aider --model ollama_chat/<model>`, or set `AIDER_MODEL=ollama_chat/<model>` in `.env`.
+- Context length: coding agents send long prompts (omp's alone is about 16,000 tokens), and Ollama's default context window is smaller. Raise it on the Mac, for example the **Context length** slider in Ollama's settings, or `OLLAMA_CONTEXT_LENGTH=32768 ollama serve`, and use a model built for at least that, such as `qwen3-coder` or `gpt-oss:20b`.
+- In private mode the kill switch still lets the container reach Ollama on the host (port 11434 only).
 
 ## Installing your own packages
 

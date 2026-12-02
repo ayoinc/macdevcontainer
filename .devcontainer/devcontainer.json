@@ -12,10 +12,11 @@
     "ghcr.io/devcontainers/features/docker-in-docker:2": {
       "moby": false,
       "installDockerBuildx": true,
-      "dockerDashComposeVersion": "v2"
-    },
-    // Tailscale (amd64 and arm64). Its login state lives in its own volume; see .devcontainer/vpn.sh.
-    "ghcr.io/tailscale/codespace/tailscale:1": {}
+      "dockerDashComposeVersion": "v2",
+      // Inner networks on 10.201.x.x, so they never shadow the host's 172.17.0.1 (host.docker.internal).
+      "dockerDefaultAddressPool": "base=10.201.0.0/16,size=24"
+    }
+    // Tailscale is installed by the Dockerfile (optional: a blocked download no longer fails the build).
   },
   "remoteUser": "vscode",
   // Nothing is forwarded or published; the container accepts no connections from the network.

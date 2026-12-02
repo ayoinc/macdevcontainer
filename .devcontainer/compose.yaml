@@ -14,15 +14,26 @@ services:
       - path: .env
         required: false
     # Provider API keys and default models live in .env too (see .env.example).
+    environment:
+      # Ollama runs natively on the host (Metal GPU on a Mac); omp, Aider and llm use it from here.
+      # Override with OLLAMA_HOST in .devcontainer/.env (e.g. an Ollama server elsewhere).
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+      OLLAMA_API_BASE: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+    extra_hosts:
+      # Docker Desktop provides this name already; Linux hosts need the mapping.
+      - host.docker.internal:host-gateway
     volumes:
       - ..:/workspaces/platform:cached
       # Logins and agent settings (omp, Codex, Gemini, Copilot, AWS, Azure, gcloud, gh, kube, history).
       - state:/home/vscode/.state
       # Inner Docker engine's images and volumes, kept across rebuilds.
       - docker:/var/lib/docker
+      # Tailscale login state (private mode).
+      - tailscale:/var/lib/tailscale
     # No ports: nothing is published, the container accepts no connections from the network.
 
 volumes:
   state:
     name: platform-devcontainer-state
   docker:
+  tailscale:

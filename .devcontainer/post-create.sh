@@ -10,8 +10,8 @@ strict=0
 # Targets of the ~/.<tool> symlinks created in the Dockerfile.
 mkdir -p "$HOME"/.state/{omp,codex,gemini,copilot,aws,azure,kube,gcloud,gh,glab-cli,npm-global/bin,bun/bin}
 
-# Default model for `llm`, from LLM_MODEL in .devcontainer/.env.
-[[ -n "${LLM_MODEL:-}" ]] && llm models default "$LLM_MODEL"
+# Local models: register the host's Ollama models with omp and llm (see README, "Local models").
+ollama-sync
 
 # Gemini CLI: no usage statistics or telemetry (only written if you have no settings yet).
 [[ -f "$HOME/.gemini/settings.json" ]] \
@@ -39,7 +39,7 @@ tools=(
     "ansible --version"
     "aws --version" "az version" "gcloud --version" "gh --version" "glab version"
     "sops --version" "age --version" "vault version" "gitleaks version"
-    "omp --version" "codex --version" "gemini --version" "copilot --version" "opencode --version"
+    "omp --version" "kiro-cli --version" "codex --version" "gemini --version" "copilot --version" "opencode --version"
     "aider --version" "llm --version" "hf version" "cdk --version"
     "act --version" "actionlint --version" "pre-commit --version" "shellcheck --version"
     "shfmt --version" "yamllint --version" "http --version"
