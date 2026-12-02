@@ -94,6 +94,15 @@ connect() {
     echo "vpn: all traffic now exits through Mullvad node $node"
 }
 
+if [[ "${1:-status}" != status ]] || [[ -n "${TS_AUTH_KEY:-}" ]]; then
+    if ! command -v tailscale >/dev/null; then
+        echo "vpn: tailscale is not installed: this container was started without the dev container" >&2
+        echo "     features (for example by 'docker compose up'). Run 'docker compose down' in" >&2
+        echo "     .devcontainer, then 'Dev Containers: Rebuild Container' in VS Code." >&2
+        exit 1
+    fi
+fi
+
 case "${1:-status}" in
     start)
         if [[ -z "${TS_AUTH_KEY:-}" ]]; then
