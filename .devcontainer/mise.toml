@@ -1,0 +1,87 @@
+# Global toolset for the dev container, installed by mise at image build time.
+# mise picks the right binary for the CPU (arm64 on Apple Silicon, amd64 elsewhere).
+# Pin a version by replacing "latest" (for example kubectl = "1.31"), then rebuild.
+# A project can add its own mise.toml to override any of these per repository.
+
+[tools]
+# Languages and runtimes
+node = "lts"
+bun = "latest"
+deno = "latest"
+python = "3.13"
+uv = "latest"
+go = "latest"
+
+# Kubernetes
+kubectl = "latest"
+helm = "latest"
+helmfile = "latest"
+kustomize = "latest"
+kind = "latest"
+k3d = "latest"
+k9s = "latest"
+kubectx = "latest"
+kubens = "latest"
+stern = "latest"
+argocd = "latest"
+flux2 = "latest"
+skaffold = "latest"
+tilt = "latest"
+kubeconform = "latest"
+kube-linter = "latest"
+popeye = "latest"
+kubeseal = "latest"
+kyverno = "latest"
+
+# Infrastructure as code and policy
+terraform = "latest"
+opentofu = "latest"
+terragrunt = "latest"
+tflint = "latest"
+packer = "latest"
+pulumi = "latest"
+infracost = "latest"
+conftest = "latest"
+opa = "latest"
+
+# Containers, registries and supply chain
+dive = "latest"
+lazydocker = "latest"
+hadolint = "latest"
+container-structure-test = "latest"
+crane = "latest"
+oras = "latest"
+regctl = "latest"
+trivy = "latest"
+grype = "latest"
+syft = "latest"
+cosign = "latest"
+dagger = "latest"
+
+# Secrets
+sops = "latest"
+age = "latest"
+vault = "latest"
+gitleaks = "latest"
+
+# Cloud and source control
+aws-cli = "latest"
+github-cli = "latest"
+glab = "latest"
+
+# CI and everyday utilities
+act = "latest"
+actionlint = "latest"
+shfmt = "latest"
+jq = "latest"
+yq = "latest"
+just = "latest"
+task = "latest"
+direnv = "latest"
+fzf = "latest"
+ripgrep = "latest"
+fd = "latest"
+bat = "latest"
+eza = "latest"
+lazygit = "latest"
+delta = "latest"

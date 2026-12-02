@@ -1,0 +1,119 @@
+# syntax=docker/dockerfile:1.7
+# Platform engineering dev container: DevOps, Kubernetes, IaC, cloud and AI tooling.
+# Multi-arch: every package below resolves to the native CPU (linux/arm64 on Apple Silicon,
+# linux/amd64 on Intel/AMD). No step hardcodes an architecture.
+FROM mcr.microsoft.com/devcontainers/base:ubuntu-24.04
+
+ARG USERNAME=vscode
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive
+
+# OS packages: build toolchain, networking and debugging, rootless Podman/Buildah/Skopeo.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential pkg-config libssl-dev \
+        ca-certificates curl wget gnupg unzip zip xz-utils file \
+        git git-lfs openssh-client rsync tree tmux htop vim less \
+        dnsutils iputils-ping netcat-openbsd iproute2 traceroute socat \
+        shellcheck make \
+        podman buildah skopeo fuse-overlayfs uidmap slirp4netns \
+    && rm -rf /var/lib/apt/lists/*
+
+# Google Cloud CLI from Google's apt repository (publishes amd64 and arm64).
+RUN curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg \
+        | gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" \
+        > /etc/apt/sources.list.d/google-cloud-sdk.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends google-cloud-cli google-cloud-cli-gke-gcloud-auth-plugin \
+    && rm -rf /var/lib/apt/lists/*
+
+# mise: one manager for runtimes and CLIs, downloading the right binary per architecture.
+RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh \
+    && mise --version
+
+# Rootless Podman for the non-root user.
+RUN usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "${USERNAME}"
+
+USER ${USERNAME}
+ENV PATH=/home/${USERNAME}/.local/share/mise/shims:/home/${USERNAME}/.local/bin:${PATH} \
+    MISE_YES=1
+
+COPY --chown=${USERNAME}:${USERNAME} mise.toml /home/${USERNAME}/.config/mise/config.toml
+
+# Optional build secret github_token raises the GitHub API rate limit for release downloads.
+RUN --mount=type=secret,id=github_token,uid=1000 \
+    if [ -s /run/secrets/github_token ]; then export GITHUB_TOKEN="$(cat /run/secrets/github_token)"; fi \
+    && mise install node python uv \
+    && mise install \
+    && mise reshim
+
+# AI coding agents and JavaScript tooling (global npm packages on mise's Node).
+RUN npm install -g \
+        @openai/codex \
+        @google/gemini-cli \
+        @github/copilot \
+        opencode-ai \
+        pnpm \
+        typescript \
+        tsx \
+        aws-cdk \
+    && npm cache clean --force \
+    && mise reshim
+
+# omp (oh-my-pi) coding agent: official installer, SHA-256 checked, native arm64 or x86_64 binary
+# in ~/.local/bin.
+RUN curl -fsSL https://omp.sh/install | sh \
+    && omp --version
+
+# Python CLIs as isolated uv tools: AI, cloud, config management, linting.
+RUN uv tool install --python 3.12 aider-chat \
+    && uv tool install llm \
+    && uv tool install "huggingface_hub[cli]" \
+    && uv tool install azure-cli \
+    && uv tool install --with ansible ansible-core \
+    && uv tool install --python 3.12 checkov \
+    && uv tool install pre-commit \
+    && uv tool install yamllint \
+    && uv tool install httpie \
+    && uv cache clean
+
+# Shell setup plus a single state directory for logins and AI agent settings. A named volume is
+# mounted on ~/.state (see devcontainer.json), so these survive container rebuilds.
+RUN mkdir -p ~/.state ~/.config ~/.config/containers \
+    && for d in .omp .codex .gemini .copilot .aws .azure .kube; do rm -rf "${HOME:?}/$d" && ln -s ".state/${d#.}" "$HOME/$d"; done \
+    && for d in gcloud gh glab-cli; do ln -s "../.state/$d" "$HOME/.config/$d"; done \
+    && printf '[storage]\ndriver = "overlay"\n\n[storage.options.overlay]\nmount_program = "/usr/bin/fuse-overlayfs"\n' \
+        > ~/.config/containers/storage.conf \
+    && { \
+        echo ''; \
+        echo '# platform devcontainer'; \
+        echo 'eval "$(mise activate zsh)"'; \
+        echo 'eval "$(direnv hook zsh)"'; \
+        echo 'alias k=kubectl tf=terraform tg=terragrunt'; \
+        echo 'export HISTFILE="$HOME/.state/zsh_history" SAVEHIST=100000 HISTSIZE=100000'; \
+    } >> ~/.zshrc \
+    && { \
+        echo ''; \
+        echo '# platform devcontainer'; \
+        echo 'eval "$(mise activate bash)"'; \
+        echo 'eval "$(direnv hook bash)"'; \
+        echo 'alias k=kubectl tf=terraform tg=terragrunt'; \
+        echo 'export HISTFILE="$HOME/.state/bash_history"'; \
+    } >> ~/.bashrc
+
+# Usage telemetry off for bundled tools that support an opt-out.
+ENV DO_NOT_TRACK=1 \
+    CHECKPOINT_DISABLE=1 \
+    AZURE_CORE_COLLECT_TELEMETRY=0 \
+    CLOUDSDK_CORE_DISABLE_USAGE_REPORTING=true \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    AIDER_ANALYTICS_DISABLE=true \
+    CDK_DISABLE_CLI_TELEMETRY=true \
+    NEXT_TELEMETRY_DISABLED=1 \
+    GEMINI_TELEMETRY_ENABLED=false \
+    npm_config_update_notifier=false
+RUN go telemetry off
+
+# VPN helper (Tailscale + Mullvad exit node + kill switch); see README.
+COPY --chmod=755 vpn.sh /usr/local/bin/vpn
